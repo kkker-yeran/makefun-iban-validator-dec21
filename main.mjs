@@ -11,25 +11,27 @@ const codes = new Uint8Array(64);
 
 function verdict(line) {
   let n = 0; // cleaned length (may exceed scratch; only first 64 stored)
+  let bad = false; // format violation past the country code (see below)
   for (let i = 0; i < line.length; i++) {
     let c = line.charCodeAt(i);
     if (c === 32 || c === 13) continue; // strip spaces (and CR)
     if (c >= 97 && c <= 122) c -= 32; // uppercase
     if (n < 64) codes[n] = c;
+    // Fuse the ^[A-Z]{2}\d{2}[A-Z0-9]+$ format check into this pass
+    // (positions 0-1 are checked below, preserving "XX" precedence),
+    // so the cleaned codes are not walked a second time for it.
+    if (n === 2 || n === 3) {
+      if (c < 48 || c > 57) bad = true; // check digits must be digits
+    } else if (n >= 4 && !((c >= 48 && c <= 57) || (c >= 65 && c <= 90))) {
+      bad = true; // BBAN must be alphanumeric
+    }
     n++;
   }
   const a = n > 0 ? codes[0] : 0;
   const b = n > 1 ? codes[1] : 0;
   if (a < 65 || a > 90 || b < 65 || b > 90) return "XX INVALID";
   const cc = String.fromCharCode(a, b);
-  if (n < 15 || n > 34) return cc + " INVALID";
-  // ^[A-Z]{2}\d{2}[A-Z0-9]+$  (first two already known letters)
-  const d0 = codes[2], d1 = codes[3];
-  if (d0 < 48 || d0 > 57 || d1 < 48 || d1 > 57) return cc + " INVALID";
-  for (let i = 4; i < n; i++) {
-    const c = codes[i];
-    if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90))) return cc + " INVALID";
-  }
+  if (bad || n < 15 || n > 34) return cc + " INVALID";
   // Mod-97 over the rearranged string (first 4 chars moved to the end),
   // letters expanded to two digits (A=10..Z=35), folded incrementally:
   // digit -> rem*10+d, letter -> rem*100+v. No BigInt, no big strings.
@@ -42,6 +44,9 @@ function verdict(line) {
 }
 
 function processText(text) {
+  // Tolerate a UTF-8 BOM (common in exported .txt/.csv candidate lists);
+  // without this the first line would always report "XX INVALID".
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if (text.length === 0) return "";
   const lines = text.split("\n");
   // A trailing newline does not create an extra candidate.
